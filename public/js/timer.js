@@ -1,10 +1,14 @@
 // Temporizador de descanso con barra visual, sonido (WebAudio) y vibración.
-import { contextoAudio } from "./sonido.js";
+import { contextoListo } from "./sonido.js";
 
+// Audio compartido (baja la música, no la detiene). Si el audio está trabado
+// se omite el pitido, en vez de dejarlo en fila para que suene tarde.
 function beep(freq = 880, ms = 180) {
+  contextoListo().then((audioCtx) => { if (audioCtx) tocar(audioCtx, freq, ms); }, () => {});
+}
+
+function tocar(audioCtx, freq, ms) {
   try {
-    const audioCtx = contextoAudio(); // compartido: baja la música, no la detiene
-    if (!audioCtx) return;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.frequency.value = freq;

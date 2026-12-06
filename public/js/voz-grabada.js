@@ -2,7 +2,7 @@
 // Audio, para que la música de otras apps baje y siga (ver sonido.js).
 // El archivo y su índice los genera herramientas/voz/generar.py.
 
-import { contextoAudio } from "./sonido.js";
+import { contextoAudio, contextoListo } from "./sonido.js";
 import { piezas } from "./voz-texto.js";
 
 const PAUSA_CORTA = 0.04;  // entre piezas de una misma frase (s)
@@ -14,6 +14,8 @@ const MARGEN_FIN = 0.08;
 
 let indice = null;   // { clave: [inicio, duración] }
 let buffer = null;   // AudioBuffer con todas las piezas
+let bufferCtx = null; // contexto con que se decodificó
+let bytes = null;    // copia del MP3, por si hay que decodificar en un contexto nuevo
 let carga = null;    // promesa de carga en curso
 let sonando = [];    // fuentes en reproducción (para poder callar)
 let fin = null;      // temporizador del aviso de término
@@ -29,11 +31,17 @@ export function precargarVoz() {
       fetch("/audio/voz.json").then((r) => { if (!r.ok) throw new Error("voz.json " + r.status); return r.json(); }),
       fetch("/audio/voz.mp3").then((r) => { if (!r.ok) throw new Error("voz.mp3 " + r.status); return r.arrayBuffer(); }),
     ]);
-    buffer = await new Promise((ok, mal) => c.decodeAudioData(datos, ok, mal));
+    bytes = datos.slice(0);
+    buffer = await decodificar(c, datos);
+    bufferCtx = c;
     indice = idx.piezas;
     return true;
   })().catch((e) => { console.warn("Voz grabada no disponible:", e); carga = null; return false; });
   return carga;
+}
+
+function decodificar(c, datos) {
+  return new Promise((ok, mal) => c.decodeAudioData(datos, ok, mal));
 }
 
 export function callarGrabado() {
@@ -57,19 +65,21 @@ export async function hablarGrabado(texto, alTerminar, vigente = () => true) {
     console.warn("Frase sin grabar, se usa la voz del sistema:", texto);
     return false;
   }
-  const c = contextoAudio();
-  if (c.state !== "running") {
-    // Sin un toque previo el iPhone puede no despertar nunca el audio:
-    // se espera poco y, si no, se usa la otra voz.
-    await Promise.race([c.resume().catch(() => {}), new Promise((ok) => setTimeout(ok, 400))]);
-  }
+  // Audio despierto y con el reloj andando (si no, se usa la otra voz).
+  const c = await contextoListo();
   if (!vigente()) return true;
-  if (c.state !== "running") return false;
+  if (!c) return false;
+  if (c !== bufferCtx) {
+    // Se reinició el audio: se decodifica de nuevo para el contexto nuevo.
+    try { buffer = await decodificar(c, bytes.slice(0)); bufferCtx = c; } catch (_) { return false; }
+    if (!vigente()) return true;
+  }
 
   callarGrabado();
   const miGeneracion = generacion;
   let t = c.currentTime + 0.05;
   let ultima = null;
+  const mias = [];
   for (const p of plan) {
     if (p.pausa) { t += PAUSA_LARGA - PAUSA_CORTA; continue; }
     const [ini, dur] = indice[p.clave];
@@ -80,20 +90,24 @@ export async function hablarGrabado(texto, alTerminar, vigente = () => true) {
     fuente.connect(c.destination);
     fuente.start(t, desde, largo);
     sonando.push(fuente);
+    mias.push(fuente);
     ultima = fuente;
     t += largo + PAUSA_CORTA;
   }
   const total = t - c.currentTime;
   let avisado = false;
-  const terminar = () => {
+  const terminar = (porTiempo) => {
     if (avisado) return;
     avisado = true;
+    // Si se acabó el tiempo sin que terminara, el audio se trabó: se cancela
+    // lo pendiente para que no suene todo junto cuando se destrabe.
+    if (porTiempo) for (const f of mias) { try { f.stop(); } catch (_) {} }
     if (miGeneracion !== generacion) return; // la interrumpió otra frase
     sonando = [];
     fin = null;
     alTerminar?.();
   };
-  if (ultima) ultima.onended = terminar;
-  fin = setTimeout(terminar, total * 1000 + 400); // respaldo si onended no llega
+  if (ultima) ultima.onended = () => terminar(false);
+  fin = setTimeout(() => terminar(true), total * 1000 + 600); // respaldo si onended no llega
   return true;
 }
