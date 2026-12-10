@@ -2,6 +2,7 @@
 // piezas grabadas. Uso: node herramientas/voz/cobertura.mjs [public/audio/voz.json]
 // Sin archivo, revisa contra la lista de frases (antes de generar el audio).
 globalThis.window ??= { addEventListener() {}, matchMedia: () => ({ matches: false }) };
+globalThis.document ??= { addEventListener() {}, visibilityState: "visible" };
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 import { readFileSync } from "node:fs";
 

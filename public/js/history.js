@@ -1,5 +1,6 @@
 // Histórico y gráficos de progreso por ejercicio (SVG puro, sin librerías).
 import { versionDe } from "./exercises.js";
+import { KG_POR_BLOQUE } from "./progression.js";
 
 // Máquina y mancuernas van en gráficos separados (bloques y kilos no se comparan).
 const claveDe = (e) => e.exerciseId + (e.equipo === "mancuernas" ? "#mancuernas" : "");
@@ -15,7 +16,8 @@ function seriesFor(sessions, clave) {
     // peso de trabajo = máx bloques; repes = máx repes de la sesión
     const sets = entry.sets || [];
     if (!sets.length) continue;
-    const blocks = Math.max(...sets.map((x) => Number(x.blocks) || 0));
+    // Con kilos extra, el bloque cuenta como fracción (3 bl + 2,2 kg = 3,4 bl).
+    const blocks = Math.max(...sets.map((x) => Math.round(((Number(x.blocks) || 0) + (Number(x.extraKg) || 0) / KG_POR_BLOQUE) * 10) / 10));
     const kg = Math.max(...sets.map((x) => Number(x.kg) || 0));
     const reps = Math.max(...sets.map((x) => Number(x.reps) || 0));
     const level = sets[0]?.level;

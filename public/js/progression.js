@@ -3,8 +3,10 @@
 // (progressionConfig + routine item) que se le pasan.
 //
 // Estado guardado por ejercicio (state/current.byExercise[id]):
-//   peso normal:  { blocks, lastReps, lastVerdict, updatedAt }
-//   unilateral:   { right:{blocks,lastReps}, left:{blocks,lastReps}, lastVerdict, updatedAt }
+//   peso normal:  { blocks, extraKg?, lastReps, lastVerdict, updatedAt }
+//   unilateral:   { right:{blocks,extraKg?,lastReps}, left:{...}, lastVerdict, updatedAt }
+//   extraKg: kilos agregados sobre la pila (bolsas de arroz), solo en perfiles
+//            con progressionConfig.kilosExtra (por ahora Patricio).
 //   inclinación:  { level, holdDisc, lastReps, lastVerdict, updatedAt }
 //   mancuernas:   se guarda APARTE, dentro del mismo ejercicio:
 //                 { ..., mancuernas: { kg, lastReps, lastVerdict, updatedAt }, ultimoEquipo }
@@ -49,13 +51,41 @@ export function intensityCue(config, week) {
   }
 }
 
+// Peso de un bloque de la Ten Series G3000 (lo indica la máquina).
+export const KG_POR_BLOQUE = 5.5;
+
+// Kilos extra sobre la pila (p. ej. bolsas de arroz): { paso } o null si el
+// perfil no los usa.
+export function kilosExtraDe(config) {
+  const k = config?.kilosExtra;
+  return k && k.paso > 0 ? { paso: k.paso } : null;
+}
+
 // Núcleo del veredicto para UN valor de peso+repes contra un rango.
-// Devuelve { verdict, nextBlocks }.
-function verdictWeight(blocks, reps, [min, max]) {
-  if (reps >= max) return { verdict: "up", nextBlocks: blocks + 1 };
-  if (reps >= min) return { verdict: "hold", nextBlocks: blocks };
-  if (reps < min - 2) return { verdict: "down", nextBlocks: Math.max(0, blocks - 1) };
-  return { verdict: "hold", nextBlocks: blocks };
+// Devuelve { verdict, nextBlocks, nextExtra }.
+// Con kilos extra se sube de a `paso` kg; cuando el extra llegaría casi a un
+// bloque (5 kg con bloques de 5,5), se pasa al bloque siguiente sin extra.
+// Al bajar sin extra, se baja un bloque y se compensa con el extra más alto.
+function verdictWeight(blocks, reps, [min, max], extra = 0, ke = null) {
+  const sube = reps >= max;
+  const baja = !sube && reps < min - 2;
+  if (!sube && !baja) return { verdict: "hold", nextBlocks: blocks, nextExtra: extra };
+  if (!ke) {
+    return sube
+      ? { verdict: "up", nextBlocks: blocks + 1, nextExtra: 0 }
+      : { verdict: "down", nextBlocks: Math.max(0, blocks - 1), nextExtra: 0 };
+  }
+  const tope = KG_POR_BLOQUE - ke.paso; // extra máximo antes de pasar de bloque
+  if (sube) {
+    const e = extra + ke.paso;
+    return e > tope + 1e-9
+      ? { verdict: "up", nextBlocks: blocks + 1, nextExtra: 0 }
+      : { verdict: "up", nextBlocks: blocks, nextExtra: e };
+  }
+  if (extra >= ke.paso) return { verdict: "down", nextBlocks: blocks, nextExtra: extra - ke.paso };
+  if (blocks > 1) return { verdict: "down", nextBlocks: blocks - 1, nextExtra: Math.floor(tope / ke.paso) * ke.paso };
+  // Ya en el mínimo (1 bloque sin extra): no hay menos que sugerir.
+  return { verdict: "hold", nextBlocks: blocks, nextExtra: 0 };
 }
 
 // Veredicto para abdominales (progresa por nivel de inclinación).
@@ -71,10 +101,14 @@ function verdictIncline(level, reps, upAt) {
 // serie muy alta hacía subir el peso aunque las siguientes cayeran bastante.
 // Con el promedio, 17-6-6 en un rango 8-12 da 9,7 y se mantiene el peso.
 function bestOf(sets) {
-  const blocks = Math.max(...sets.map((s) => Number(s.blocks) || 0));
+  // Peso de trabajo: la serie más pesada (bloques + kilos extra).
+  const carga = (s) => (Number(s.blocks) || 0) * KG_POR_BLOQUE + (Number(s.extraKg) || 0);
+  const pesada = sets.reduce((a, s) => (!a || carga(s) > carga(a) ? s : a), null);
+  const blocks = Number(pesada?.blocks) || 0;
+  const extra = Number(pesada?.extraKg) || 0;
   const total = sets.reduce((acc, s) => acc + (Number(s.reps) || 0), 0);
   const reps = sets.length ? total / sets.length : 0;
-  return { blocks, reps, series: sets.length };
+  return { blocks, extra, reps, series: sets.length };
 }
 
 // Mancuernas: kilos por mancuerna. Se sube de a 1 kg (o lo más cercano que
@@ -105,6 +139,7 @@ export function evaluateExercise({ item, config }) {
     const logged = { ...loggedRaw, sets: workSets.length ? workSets : (loggedRaw.sets || []) };
     const range = item.repRange || config.repRanges.upper;
     const exType = typeOf(item);
+    const ke = kilosExtraDe(config);
 
     // Con mancuernas: kilos por mancuerna, guardados aparte de la máquina.
     if (loggedRaw.equipo === "mancuernas") {
@@ -158,37 +193,44 @@ export function evaluateExercise({ item, config }) {
       const left = logged.sets.filter((s) => s.side === "L");
       const rB = bestOf(right.length ? right : logged.sets);
       const lB = bestOf(left.length ? left : logged.sets);
-      const rV = verdictWeight(rB.blocks, rB.reps, range);
-      const lV = verdictWeight(lB.blocks, lB.reps, range);
+      const rV = verdictWeight(rB.blocks, rB.reps, range, rB.extra, ke);
+      const lV = verdictWeight(lB.blocks, lB.reps, range, lB.extra, ke);
       const promUni = (rB.series > 1 || lB.series > 1)
         ? ` (promedio ${fmtReps(rB.reps)} der / ${fmtReps(lB.reps)} izq)` : "";
       return {
         verdict: { right: rV.verdict, left: lV.verdict },
         next: {
-          right: { blocks: rV.nextBlocks, lastReps: Math.round(rB.reps) },
-          left: { blocks: lV.nextBlocks, lastReps: Math.round(lB.reps) },
+          right: { blocks: rV.nextBlocks, ...(ke ? { extraKg: rV.nextExtra } : {}), lastReps: Math.round(rB.reps) },
+          left: { blocks: lV.nextBlocks, ...(ke ? { extraKg: lV.nextExtra } : {}), lastReps: Math.round(lB.reps) },
           lastVerdict: { right: rV.verdict, left: lV.verdict },
           updatedAt: Date.now(),
         },
-        message: `Derecha: ${verdictText(rV.verdict, rV.nextBlocks)} · Izquierda: ${verdictText(lV.verdict, lV.nextBlocks)}${promUni}`,
+        message: `Derecha: ${verdictText(rV.verdict, rV.nextBlocks, rV.nextExtra)} · Izquierda: ${verdictText(lV.verdict, lV.nextBlocks, lV.nextExtra)}${promUni}`,
       };
     }
 
-    const { blocks, reps, series } = bestOf(logged.sets);
-    const r = verdictWeight(blocks, reps, range);
+    const { blocks, extra, reps, series } = bestOf(logged.sets);
+    const r = verdictWeight(blocks, reps, range, extra, ke);
     const prom = series > 1 ? ` (promedio ${fmtReps(reps)} repes en ${series} series)` : "";
     return {
       verdict: r.verdict,
-      next: { blocks: r.nextBlocks, lastReps: Math.round(reps), lastVerdict: r.verdict, updatedAt: Date.now(), ultimoEquipo: "maquina" },
-      message: `${verdictText(r.verdict, r.nextBlocks)}${prom}`,
+      next: { blocks: r.nextBlocks, ...(ke ? { extraKg: r.nextExtra } : {}), lastReps: Math.round(reps), lastVerdict: r.verdict, updatedAt: Date.now(), ultimoEquipo: "maquina" },
+      message: `${verdictText(r.verdict, r.nextBlocks, r.nextExtra)}${prom}`,
     };
   };
 }
 
-function verdictText(verdict, nextBlocks) {
-  if (verdict === "up") return `SUBIR a ${nextBlocks} bloques la próxima.`;
-  if (verdict === "down") return `Bajar a ${nextBlocks} bloques la próxima.`;
-  return `MANTENER (${nextBlocks} bloques).`;
+// "1 bloque", "3 bloques", "2 bloques + 3 kg extra".
+export function cargaMaquina(blocks, extra = 0) {
+  const b = `${blocks} ${blocks === 1 ? "bloque" : "bloques"}`;
+  return extra > 0 ? `${b} + ${fmtKg(extra)} kg extra` : b;
+}
+
+function verdictText(verdict, nextBlocks, nextExtra = 0) {
+  const carga = cargaMaquina(nextBlocks, nextExtra);
+  if (verdict === "up") return `SUBIR a ${carga} la próxima.`;
+  if (verdict === "down") return `Bajar a ${carga} la próxima.`;
+  return `MANTENER (${carga}).`;
 }
 
 // Sugerencia a mostrar al INICIAR el ejercicio (lee el estado actual).
@@ -215,12 +257,13 @@ export function suggestFor(item, state, config, week, equipo) {
     return {
       type: "unilateral", sets, repRange: range, startSide, mirrorReps: !!item.mirrorReps,
       sides: startSide === "R"
-        ? [{ side: "R", blocks: st.right?.blocks ?? null }, { side: "L", blocks: st.left?.blocks ?? null }]
-        : [{ side: "L", blocks: st.left?.blocks ?? null }, { side: "R", blocks: st.right?.blocks ?? null }],
+        ? [{ side: "R", blocks: st.right?.blocks ?? null, extraKg: st.right?.extraKg ?? 0 }, { side: "L", blocks: st.left?.blocks ?? null, extraKg: st.left?.extraKg ?? 0 }]
+        : [{ side: "L", blocks: st.left?.blocks ?? null, extraKg: st.left?.extraKg ?? 0 }, { side: "R", blocks: st.right?.blocks ?? null, extraKg: st.right?.extraKg ?? 0 }],
+      conExtra: Boolean(kilosExtraDe(config)),
       cue: intensityCue(config, week),
     };
   }
-  return { type: "weight", sets, repRange: range, blocks: st.blocks ?? null, cue: intensityCue(config, week) };
+  return { type: "weight", sets, repRange: range, blocks: st.blocks ?? null, extraKg: st.extraKg ?? 0, conExtra: Boolean(kilosExtraDe(config)), cue: intensityCue(config, week) };
 }
 
 // ¿Se puede hacer con mancuernas? Solo ejercicios con peso, bilaterales y

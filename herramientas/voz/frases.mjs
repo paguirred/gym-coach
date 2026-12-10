@@ -2,6 +2,7 @@
 // Uso: node herramientas/voz/frases.mjs > frases.json
 // Lee el catálogo real de la app, así un ejercicio nuevo entra solo.
 globalThis.window ??= { addEventListener() {}, matchMedia: () => ({ matches: false }) };
+globalThis.document ??= { addEventListener() {}, visibilityState: "visible" };
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 
 const base = new URL("../../public/js/", import.meta.url);

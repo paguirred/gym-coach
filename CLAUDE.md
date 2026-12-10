@@ -21,7 +21,9 @@ Isaac), todos en la misma máquina **Ten Series G3000**. En producción en
 
 ## Estructura
 - `public/js/profiles.js` — los 3 perfiles: rutinas, reglas y pesos de partida.
-- `public/js/progression.js` — motor de progresión (función pura): el veredicto
+- `public/js/progression.js` — motor de progresión (función pura). Patricio usa
+  kilos extra sobre la pila (`kilosExtra`, bolsas de arroz de 1 kg; 1 bloque =
+  5,5 kg): sube de a 1 kg y a los 5 kg pasa al bloque siguiente. El veredicto
   usa el **promedio** de repes de las series reales (no la mejor serie).
 - `public/js/session.js` — flujo guiado de la sesión. `app.js` — inicio, ajustes.
 - `public/js/draft.js` — borrador de la sesión en curso (sobrevive a recargas).

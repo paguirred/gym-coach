@@ -1,5 +1,6 @@
 // Flujo guiado de una sesión, ejercicio por ejercicio.
-import { suggestFor, evaluateExercise, admiteMancuernas, equipoInicial } from "./progression.js";
+import { suggestFor, evaluateExercise, admiteMancuernas, equipoInicial, cargaMaquina, KG_POR_BLOQUE } from "./progression.js";
+import { PROFILE_TEMPLATES } from "./profiles.js";
 import { versionDe } from "./exercises.js";
 import { RestTimer } from "./timer.js";
 import { speak, isVoiceOutputOn } from "./voice.js";
@@ -70,7 +71,10 @@ export class SessionRunner {
     this.dayLabel = dayLabel || "full";
     this.onFinish = onFinish;
     this.onExit = onExit;
-    this.config = user.progressionConfig;
+    // Los kilos extra se toman de la plantilla del perfil aunque la copia
+    // guardada del usuario sea anterior (no cambia la rutina).
+    const kilosExtra = user.progressionConfig?.kilosExtra ?? PROFILE_TEMPLATES[user.profileKey]?.progressionConfig?.kilosExtra;
+    this.config = kilosExtra ? { ...user.progressionConfig, kilosExtra } : user.progressionConfig;
     this.list = buildExerciseList(user, phase, dayLabel);
     this.i = -1; // índice de ejercicio (empieza en intro)
     this.logged = {}; // exerciseId -> {sets:[], level?}
@@ -337,10 +341,10 @@ export class SessionRunner {
     if (s.type === "incline") return `Siguiente ejercicio: ${ex.name}, nivel ${s.level}`;
     if (s.type === "unilateral") {
       const b = s.sides[0].blocks;
-      return `Siguiente ejercicio: ${ex.name}, empezar por la derecha${b != null ? `, ${b} bloques` : ""}`;
+      return `Siguiente ejercicio: ${ex.name}, empezar por la derecha${b != null ? `, ${cargaMaquina(b, s.sides[0].extraKg)}` : ""}`;
     }
     if (s.type === "mancuernas") return `Siguiente ejercicio: ${ex.name}${s.kg != null ? `, ${kgTexto(s.kg)} kilos por mancuerna` : ""}`;
-    return `Siguiente ejercicio: ${ex.name}${s.blocks != null ? `, ${s.blocks} bloques` : ""}`;
+    return `Siguiente ejercicio: ${ex.name}${s.blocks != null ? `, ${cargaMaquina(s.blocks, s.extraKg)}` : ""}`;
   }
 
   renderStep() {
@@ -358,6 +362,7 @@ export class SessionRunner {
 
     // valores sugeridos por defecto
     let blocksDefault = "";
+    let extraDefault = 0;
     let sideLabel = "";
     let repsDefault = "";
     if (isWarmupSet) {
@@ -366,6 +371,7 @@ export class SessionRunner {
     } else if (s.type === "unilateral") {
       const sideInfo = s.sides.find((x) => x.side === step.side);
       blocksDefault = sideInfo?.blocks ?? "";
+      extraDefault = sideInfo?.extraKg ?? 0;
       sideLabel = step.side === "R" ? "DERECHA" : "IZQUIERDA";
       if (step.side === "L" && item.mirrorReps) {
         const rightStep = this.logged[item.exerciseId].sets.find((x) => x.side === "R" && x.setIndex === step.setIndex);
@@ -377,6 +383,7 @@ export class SessionRunner {
       blocksDefault = s.kg ?? "";
     } else {
       blocksDefault = s.blocks ?? "";
+      extraDefault = s.extraKg ?? 0;
     }
 
     // Si ya registró series de este ejercicio, manda el peso que realmente usó
@@ -384,7 +391,7 @@ export class SessionRunner {
     if (!isWarmupSet && !isIncline && !isReps) {
       const previas = (this.logged[item.exerciseId]?.sets || []).filter((x) => !x.warmup);
       const ultima = [...previas].reverse().find((x) => (step.side ? x.side === step.side : true));
-      if (ultima && ultima.blocks != null) blocksDefault = ultima.blocks;
+      if (ultima && ultima.blocks != null) { blocksDefault = ultima.blocks; extraDefault = ultima.extraKg ?? 0; }
       if (ultima && ultima.kg != null) blocksDefault = ultima.kg;
     }
 
@@ -401,6 +408,19 @@ export class SessionRunner {
     } else if (isIncline) {
       loadInput = `<label class="form-label fw-bold" for="inLevel">Nivel de inclinación</label>
             <input id="inLevel" type="number" inputmode="numeric" class="form-control form-control-lg mb-3" value="${s.level}" min="0">`;
+    } else if (s.conExtra) {
+      // Bloques de la máquina + kilos extra encima (bolsas de arroz).
+      loadInput = `<div class="row g-2">
+            <div class="col-6">
+              <label class="form-label fw-bold" for="inBlocks">Bloques ${s.type === "unilateral" ? "(" + (sideLabel === "DERECHA" ? "der." : "izq.") + ")" : ""}</label>
+              <input id="inBlocks" type="number" inputmode="numeric" class="form-control form-control-lg mb-1" value="${blocksDefault}" placeholder="bloques" min="1">
+            </div>
+            <div class="col-6">
+              <label class="form-label fw-bold" for="inExtra">Kilos extra</label>
+              <input id="inExtra" type="number" inputmode="decimal" step="0.5" class="form-control form-control-lg mb-1" value="${extraDefault}" placeholder="0" min="0" aria-describedby="ayudaExtra">
+            </div>
+          </div>
+          <div id="ayudaExtra" class="form-text mb-3">Kilos sobre la pila (bolsas de arroz). 0 si no usas.</div>`;
     } else {
       loadInput = `<label class="form-label fw-bold" for="inBlocks">Bloques ${s.type === "unilateral" ? "(" + sideLabel + ")" : ""}</label>
             <input id="inBlocks" type="number" inputmode="numeric" class="form-control form-control-lg mb-3" value="${blocksDefault}" placeholder="bloques" min="1">`;
@@ -508,6 +528,11 @@ export class SessionRunner {
     } else if (!isWarmupSet && s.type !== "reps" && s.type !== "incline") {
       const b = Number(this.c.querySelector("#inBlocks").value);
       if (!b || b < 1) return this.mostrarError("Anota con cuántos bloques hiciste la serie.", "#inBlocks");
+      const ex = this.c.querySelector("#inExtra");
+      if (ex) {
+        const v = ex.value === "" ? 0 : Number(String(ex.value).replace(",", "."));
+        if (!Number.isFinite(v) || v < 0 || v > 50) return this.mostrarError("Los kilos extra deben ser un número entre 0 y 50 (pon 0 si no usaste).", "#inExtra");
+      }
     }
 
     let rec;
@@ -523,6 +548,8 @@ export class SessionRunner {
         rec.level = Number(this.c.querySelector("#inLevel").value) || s.level;
       } else if (s.type !== "reps") {
         rec.blocks = Number(this.c.querySelector("#inBlocks").value) || 0;
+        const ex = this.c.querySelector("#inExtra");
+        if (ex) rec.extraKg = Number(String(ex.value).replace(",", ".")) || 0;
       }
       if (step.side) rec.side = step.side;
     }
@@ -692,7 +719,7 @@ export class SessionRunner {
         ? "—"
         : type === "incline"
           ? `niv ${e.sets[0]?.level ?? "?"}`
-          : `${Math.max(...e.sets.map((s) => s.blocks || 0))} bl`;
+          : cargaCorta(e.sets);
       return `<tr><td>${ex.name}</td><td class="text-end">${load}</td><td class="text-end">${best} rep</td></tr>`;
     }).join("");
 
@@ -732,8 +759,15 @@ export function textoCarga(sug) {
   if (sug.type === "incline") return `nivel ${sug.level}`;
   if (sug.type === "reps") return "";
   if (sug.type === "mancuernas") return sug.kg != null ? `${kgTexto(sug.kg)} kg por mancuerna` : "";
-  if (sug.type === "unilateral") return sug.sides[0].blocks != null ? `${sug.sides[0].blocks} bloques (empieza derecha)` : "empieza derecha";
-  return sug.blocks != null ? `${sug.blocks} bloques` : "";
+  if (sug.type === "unilateral") return sug.sides[0].blocks != null ? `${cargaMaquina(sug.sides[0].blocks, sug.sides[0].extraKg)} (empieza derecha)` : "empieza derecha";
+  return sug.blocks != null ? cargaMaquina(sug.blocks, sug.extraKg) : "";
+}
+
+// Resumen: la serie más pesada, "3 bl" o "3 bl + 2 kg".
+function cargaCorta(sets) {
+  const carga = (x) => (x.blocks || 0) * KG_POR_BLOQUE + (x.extraKg || 0);
+  const m = sets.filter((x) => !x.warmup).reduce((a, x) => (!a || carga(x) > carga(a) ? x : a), null) || sets[0];
+  return `${m?.blocks || 0} bl${m?.extraKg ? ` + ${kgTexto(m.extraKg)} kg` : ""}`;
 }
 
 // 4.5 -> "4,5"

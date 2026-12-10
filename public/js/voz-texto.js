@@ -18,6 +18,7 @@ export const FRASES_FIJAS = [
   "pasaste las", "próxima vez sube a nivel", "puedes sostener un disco al pecho",
   "mantén el nivel", "sube al pasar", "derecha", "izquierda", "der", "izq",
   "lado izquierdo", "lado derecho", "coma",
+  "bloque", "bloque la próxima", "más", "kilos extra", "kilos extra la próxima",
 ];
 
 // Números como piezas propias: "#0" ... "#100".
@@ -30,6 +31,7 @@ export function normalizar(texto) {
     .replace(/(\d+),(\d+)/g, "$1 coma $2")   // 9,7 -> 9 coma 7
     .replace(/(\d+)\.(\d+)/g, "$1 coma $2")
     .replace(/\bkg\b/g, "kilos")
+    .replace(/\+/g, " más ")
     .replace(/[–—]/g, " a ")
     .replace(/[¡¿"'()]/g, " ")
     .replace(/[.:;·,!?/]/g, " | ")

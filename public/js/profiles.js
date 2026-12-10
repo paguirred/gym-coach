@@ -78,6 +78,9 @@ export const PATRICIO = {
     intensity: { mode: "hypertrophy", rir: [1, 2], failLastSet: true },
     sets: { default: 3 }, // cada ítem define las suyas
     rest: { default: 90, unilateral: 45 }, // más corto para sesiones breves
+    // Kilos extra sobre la pila (bolsas de arroz de 1 kg): pasar de un bloque
+    // (5,5 kg) al siguiente de una vez era demasiado salto, sobre todo en piernas.
+    kilosExtra: { paso: 1 },
   },
   safety: ["desbalance_estructural", "talones_pendiente", "hidratacion", "proteina_pat", "sueno_pat"],
   routine: [
