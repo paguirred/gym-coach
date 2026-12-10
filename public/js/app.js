@@ -24,7 +24,7 @@ const $app = document.getElementById("app");
 let CURRENT = { user: null, uid: null };
 
 const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-const APP_VERSION = "v32"; // se sube junto con el caché del service worker
+const APP_VERSION = "v33"; // se sube junto con el caché del service worker
 
 // Completa un login por redirección al volver (y muestra el error si lo hubo).
 getRedirectResult(auth).catch((e) => {
@@ -353,6 +353,13 @@ async function renderSeedScreen() {
   const state = await getState(user.uid);
   const st = state.byExercise || {};
   const seen = new Set();
+  // Perfiles con kilos extra sobre la pila (Patricio): bloques + kg por ejercicio.
+  const conExtra = Boolean(user.progressionConfig?.kilosExtra ?? PROFILE_TEMPLATES[user.profileKey]?.progressionConfig?.kilosExtra);
+  const campo = (id, kind, valor, rotulo, decimal) => {
+    const fid = `seed-${id}-${kind}`;
+    return `<div class="flex-fill"><label class="small text-muted d-block" for="${fid}">${rotulo}</label>
+      <input id="${fid}" class="form-control form-control-sm" data-ex="${id}" data-kind="${kind}" type="number" inputmode="${decimal ? "decimal" : "numeric"}"${decimal ? ' step="0.5" min="0"' : ""} value="${valor ?? ""}" placeholder="${decimal ? "0" : ""}"></div>`;
+  };
   const rows = user.routine
     .filter((it) => it.status === "active")
     .filter((it) => (it.progressionType || EXERCISE_BY_ID[it.exerciseId]?.progressionType) !== "reps") // abs planos: sin peso
@@ -363,6 +370,16 @@ async function renderSeedScreen() {
       return `<tr><td>${ex.name}</td>
         <td><input class="form-control form-control-sm" data-ex="${it.exerciseId}" data-kind="level" type="number" inputmode="numeric" value="${st[it.exerciseId]?.level ?? 1}" placeholder="nivel"></td>
         <td class="text-muted small">nivel</td></tr>`;
+    }
+    const e = st[it.exerciseId] || {};
+    if (conExtra && it.unilateral) {
+      return `<tr><td>${ex.name}</td><td colspan="2">
+        <div class="d-flex gap-1 mb-1">${campo(it.exerciseId, "right", e.right?.blocks, "Bloques der.")}${campo(it.exerciseId, "rightExtra", e.right?.extraKg ?? 0, "Kg extra der.", true)}</div>
+        <div class="d-flex gap-1">${campo(it.exerciseId, "left", e.left?.blocks, "Bloques izq.")}${campo(it.exerciseId, "leftExtra", e.left?.extraKg ?? 0, "Kg extra izq.", true)}</div>
+      </td></tr>`;
+    }
+    if (conExtra) {
+      return `<tr><td>${ex.name}</td><td colspan="2"><div class="d-flex gap-1">${campo(it.exerciseId, "blocks", e.blocks, "Bloques")}${campo(it.exerciseId, "extra", e.extraKg ?? 0, "Kg extra", true)}</div></td></tr>`;
     }
     if (it.unilateral) {
       return `<tr><td>${ex.name} <span class="text-muted small">(uni)</span></td>
@@ -386,11 +403,15 @@ async function renderSeedScreen() {
   document.getElementById("btnSaveSeed").onclick = async () => {
     const byExercise = {};
     $app.querySelectorAll("input[data-ex]").forEach((inp) => {
-      const id = inp.dataset.ex, kind = inp.dataset.kind, v = inp.value;
+      const id = inp.dataset.ex, kind = inp.dataset.kind, v = String(inp.value).replace(",", ".");
       if (v === "") return;
       byExercise[id] = byExercise[id] || {};
-      if (kind === "right") { byExercise[id].right = { blocks: Number(v), lastReps: null }; }
-      else if (kind === "left") { byExercise[id].left = { blocks: Number(v), lastReps: null }; }
+      const kg = Math.max(0, Number(v) || 0);
+      if (kind === "extra") { byExercise[id].extraKg = kg; return; }
+      if (kind === "rightExtra") { byExercise[id].right = { ...byExercise[id].right, extraKg: kg }; return; }
+      if (kind === "leftExtra") { byExercise[id].left = { ...byExercise[id].left, extraKg: kg }; return; }
+      if (kind === "right") { byExercise[id].right = { ...byExercise[id].right, blocks: Number(v), lastReps: null }; }
+      else if (kind === "left") { byExercise[id].left = { ...byExercise[id].left, blocks: Number(v), lastReps: null }; }
       else if (kind === "level") { byExercise[id].level = Number(v); }
       else { byExercise[id].blocks = Number(v); }
     });
